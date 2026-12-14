@@ -557,10 +557,22 @@
                       <p class="text-[11px] text-amber-100/60">Sesli karşılıklı diyalog ve anlık yönlendirme</p>
                     </div>
                   </div>
-                  <button id="btn-ai-voice-toggle" class="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5 transition" title="Yapay zekâ sesini aç/kapat">
-                    <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
-                    <span id="ai-voice-label">Ses Açık</span>
-                  </button>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="px-2 py-1 rounded-md text-[10px] font-semibold bg-emerald-900/60 border border-emerald-400/30 text-emerald-200">B1 Net Dil</span>
+                    <select id="ai-speed-select" aria-label="AI konuşma hızı" class="bg-slate-950/75 border border-amber-200/15 text-amber-100 text-[11px] font-semibold rounded-lg px-2 py-1 focus:outline-none focus:border-amber-300/40">
+                      <option value="0.72">0.72x Çok Yavaş</option>
+                      <option value="0.80" selected>0.80x Yavaş</option>
+                      <option value="0.92">0.92x Normal</option>
+                    </select>
+                    <div class="inline-flex rounded-lg p-0.5 bg-slate-950/75 border border-amber-200/15">
+                      <button id="btn-ai-lang-en" class="px-2 py-1 rounded-md text-[11px] font-semibold transition bg-amber-300/20 text-amber-100 border border-amber-300/35">EN</button>
+                      <button id="btn-ai-lang-tr" class="px-2 py-1 rounded-md text-[11px] font-semibold transition text-amber-100/60 hover:text-amber-100">TR</button>
+                    </div>
+                    <button id="btn-ai-voice-toggle" class="px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5 transition" title="Yapay zekâ sesini aç/kapat">
+                      <i data-lucide="volume-2" class="w-3.5 h-3.5"></i>
+                      <span id="ai-voice-label">Ses Açık</span>
+                    </button>
+                  </div>
                 </div>
 
                 <!-- Dialogue Bubbles -->
@@ -2942,6 +2954,8 @@
       recognition: null,
       theme: 'light',
       aiVoiceEnabled: true,
+      aiLang: 'en',
+      aiRate: 0.80,
       aiTurn: 0,
       aiMessages: [],
       reminderEnabled: false,
@@ -3389,12 +3403,8 @@
         showToast('Bu tarayıcıda sesli okuma desteklenmiyor.');
         return;
       }
-      window.speechSynthesis.cancel();
       const sc = getCurrentScenario();
-      const utter = new SpeechSynthesisUtterance(sc[state.lang].model);
-      utter.lang = state.lang === 'tr' ? 'tr-TR' : 'en-US';
-      utter.rate = 0.96;
-      window.speechSynthesis.speak(utter);
+      speakText(sc[state.lang].model, state.lang === 'tr' ? 'tr-TR' : 'en-US', true);
       showToast('Model konuşma seslendiriliyor...');
     }
 
@@ -3695,15 +3705,43 @@
       if (window.lucide) lucide.createIcons();
     }
 
-    function speakText(text, langCode) {
-      if (!state.aiVoiceEnabled || !('speechSynthesis' in window)) return;
+    let cachedVoices = [];
+    function loadVoices() {
+      if (!('speechSynthesis' in window)) return;
+      cachedVoices = window.speechSynthesis.getVoices() || [];
+    }
+    if ('speechSynthesis' in window) {
+      loadVoices();
+      window.speechSynthesis.onvoiceschanged = loadVoices;
+    }
+
+    function pickBestVoice(langCode) {
+      if (!cachedVoices.length) loadVoices();
+      const target = (langCode || 'en-US').toLowerCase();
+      const prefix = target.split('-')[0];
+      return (
+        cachedVoices.find(v => v.lang && v.lang.toLowerCase() === target) ||
+        cachedVoices.find(v => v.lang && v.lang.toLowerCase().startsWith(prefix)) ||
+        null
+      );
+    }
+
+    function speakText(text, langCode, forceSpeak = false) {
+      if ((!state.aiVoiceEnabled && !forceSpeak) || !('speechSynthesis' in window)) return;
       try {
+        const finalLang = langCode || (state.aiLang === 'en' ? 'en-US' : 'tr-TR');
         window.speechSynthesis.cancel();
-        const u = new SpeechSynthesisUtterance(text);
-        u.lang = langCode || (state.lang === 'tr' ? 'tr-TR' : 'en-US');
-        u.rate = 0.98;
-        u.pitch = 1.0;
-        window.speechSynthesis.speak(u);
+        setTimeout(() => {
+          try {
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = finalLang;
+            const voice = pickBestVoice(finalLang);
+            if (voice) u.voice = voice;
+            u.rate = state.aiRate || 0.80;
+            u.pitch = 1.0;
+            window.speechSynthesis.speak(u);
+          } catch (e) {}
+        }, 45);
       } catch (e) {}
     }
 
@@ -3711,7 +3749,7 @@
       const log = document.getElementById('ai-chat-log');
       if (!log) return;
       if (state.aiMessages.length === 0) {
-        log.innerHTML = `<div class="ai-bubble-ai rounded-xl p-3 leading-relaxed">Merhaba! Ben Atlas AI. "AI ile Sesli Diyaloğu Başlat" butonuna bastığında senaryoya göre seninle sesli konuşacağım ve yanıtlarına göre takip soruları soracağım.</div>`;
+        log.innerHTML = `<div class="ai-bubble-ai rounded-xl p-3 leading-relaxed">Hello! I am Atlas AI. I speak slowly and clearly at B1 level so you can follow easily. Click "AI ile Sesli Diyaloğu Başlat" to start talking!</div>`;
         return;
       }
       log.innerHTML = state.aiMessages.map(m => `
@@ -3725,15 +3763,16 @@
 
     function startAiDialogue() {
       const sc = getCurrentScenario();
-      const content = sc[state.lang];
+      const aiL = state.aiLang || 'en';
+      const content = sc[aiL];
       state.aiTurn = 0;
-      const prof = getLevelProfile();
-      const opener = state.lang === 'tr'
-        ? `Harika, ${prof.label} seviyesinde "${content.title}" senaryosuna başlıyoruz. Hedefin en az ${prof.minWords} kelimeyle net bir açılış yapmak; seni dinliyorum.`
-        : `Great, let us begin "${content.title}" at ${prof.label} level. Aim for at least ${prof.minWords} words with a sharp opening—I am listening.`;
-      state.aiMessages = [{ role: 'ai', text: opener, lang: state.lang === 'tr' ? 'tr-TR' : 'en-US' }];
+      const opener = aiL === 'tr'
+        ? `Merhaba! "${content.title}" konusunu B1 seviyesinde, sade ve net cümlelerle konuşalım. Hazırsan önce ana fikrini iki veya üç kısa cümleyle anlat. Seni dinliyorum.`
+        : `Hello! Let us practice "${content.title}" together using simple and clear B1 English. Please share your main idea in two or three short sentences. Take your time, I am listening.`;
+      const langCode = aiL === 'tr' ? 'tr-TR' : 'en-US';
+      state.aiMessages = [{ role: 'ai', text: opener, lang: langCode }];
       renderAiChat();
-      speakText(opener, state.lang === 'tr' ? 'tr-TR' : 'en-US');
+      speakText(opener, langCode);
     }
 
     function handleUserAiReply(customText) {
@@ -3744,36 +3783,37 @@
 
       state.aiMessages.push({ role: 'user', text });
       const sc = getCurrentScenario();
-      const content = sc[state.lang];
-      const lower = text.toLocaleLowerCase(state.lang === 'tr' ? 'tr-TR' : 'en-US');
-      const matched = content.keywords.filter(k => lower.includes(k.toLocaleLowerCase(state.lang === 'tr' ? 'tr-TR' : 'en-US')));
+      const aiL = state.aiLang || 'en';
+      const content = sc[aiL];
+      const lower = text.toLocaleLowerCase(aiL === 'tr' ? 'tr-TR' : 'en-US');
+      const matched = content.keywords.filter(k => lower.includes(k.toLocaleLowerCase(aiL === 'tr' ? 'tr-TR' : 'en-US')));
       const nextKw = content.keywords.find(k => !matched.includes(k)) || content.keywords[0];
 
       state.aiTurn += 1;
       let reply = '';
-      if (state.lang === 'tr') {
+      if (aiL === 'tr') {
         if (state.aiTurn === 1) {
           reply = matched.length > 0
-            ? `Çok net bir giriş oldu, özellikle "${matched[0]}" vurgusu güçlüydü. Peki karşı taraf bütçe veya zaman kısıtını gündeme getirirse nasıl yanıt verirsin? "${nextKw}" ifadesini kullanmayı dene.`
-            : `Güzel bir başlangıç! Şimdi iddianı biraz daha somutlaştıralım: bunu destekleyen en güçlü kanıtın nedir? Yanıtına "${nextKw}" ifadesini eklersen çok daha ikna edici olur.`;
+            ? `Harika bir başlangıç! "${matched[0]}" ifadesini çok doğru kullandın. Şimdi bunu kısa bir örnekle açıklar mısın? Yanıtında "${nextKw}" kelimesini de kullanabilirsin.`
+            : `Güzel bir giriş yaptın! Fikrin çok açık. Şimdi bunu destekleyen bir örnek verir misin? İstersen cümlende "${nextKw}" ifadesini de kullan.`;
         } else if (state.aiTurn === 2) {
-          reply = `Mükemmel toparladın, tonun oldukça kararlı. Son adım olarak konuşmanı akılda kalıcı tek bir kapanış cümlesiyle mühürle.`;
+          reply = `Çok iyi gidiyorsun, cümlelerin gayet anlaşılır. Şimdi son olarak bu konuyu kısa ve net bir kapanış cümlesiyle özetle.`;
         } else {
-          reply = `Tebrikler! Bu senaryoda akıcı ve disiplinli bir diyalog çıkardın. Dilersen "Konuşmayı Analiz Et & Kaydet" ile puanını işleyebilir veya yeni senaryoya geçebilirsin.`;
+          reply = `Tebrikler! B1 seviyesinde çok akıcı ve net konuştun. Şimdi puanını kaydedebilir veya başka bir senaryo seçebilirsin.`;
         }
       } else {
         if (state.aiTurn === 1) {
           reply = matched.length > 0
-            ? `Strong opening—using "${matched[0]}" gave your message real clarity. Now, how would you respond if a stakeholder pushes back on timeline? Try weaving in "${nextKw}".`
-            : `Good start! Let us sharpen the argument: what is the single strongest piece of evidence behind your point? Try incorporating "${nextKw}" in your next sentence.`;
+            ? `Good job! You used "${matched[0]}" very well, and your message is easy to understand. Can you give me one simple example to explain your idea? Try to use "${nextKw}" in your next sentence.`
+            : `Nice start! Your idea is clear. Now, can you give one short example to support your point? You can try using "${nextKw}" in your answer.`;
         } else if (state.aiTurn === 2) {
-          reply = `Well articulated and composed. For your final step, close with one decisive takeaway sentence that inspires immediate action.`;
+          reply = `You are doing great! Your sentences are clear and natural. For your last step, please finish with one short closing sentence.`;
         } else {
-          reply = `Excellent round! Your pacing and structure were sharp. You can now switch to the next scenario or save your score in the studio.`;
+          reply = `Well done! That was a very clear and steady B1 conversation. You can save your score now or try another scenario.`;
         }
       }
 
-      const langCode = state.lang === 'tr' ? 'tr-TR' : 'en-US';
+      const langCode = aiL === 'tr' ? 'tr-TR' : 'en-US';
       state.aiMessages.push({ role: 'ai', text: reply, lang: langCode });
       renderAiChat();
       speakText(reply, langCode);
@@ -3877,6 +3917,7 @@
         enBtn.className = lang === 'en'
           ? 'px-3 py-1.5 rounded-lg text-xs font-semibold transition bg-amber-300/20 text-amber-100 border border-amber-300/30'
           : 'px-3 py-1.5 rounded-lg text-xs font-semibold transition text-amber-100/60 hover:text-amber-100';
+        setAiLang(lang);
         renderStudioScenario();
         if (state.activeView === 'scenarios') renderScenarios();
         showToast(lang === 'tr' ? 'Pratik dili Türkçe olarak ayarlandı.' : 'Practice language switched to English.');
@@ -4206,6 +4247,28 @@
 
       document.getElementById('btn-toggle-theme').addEventListener('click', () => {
         applyTheme(state.theme === 'light' ? 'dark' : 'light');
+      });
+
+      // AI Language toggle (EN / TR)
+      function setAiLang(lang) {
+        state.aiLang = lang;
+        const enBtn = document.getElementById('btn-ai-lang-en');
+        const trBtn = document.getElementById('btn-ai-lang-tr');
+        if (enBtn && trBtn) {
+          enBtn.className = lang === 'en'
+            ? 'px-2 py-1 rounded-md text-[11px] font-semibold transition bg-amber-300/20 text-amber-100 border border-amber-300/35'
+            : 'px-2 py-1 rounded-md text-[11px] font-semibold transition text-amber-100/60 hover:text-amber-100';
+          trBtn.className = lang === 'tr'
+            ? 'px-2 py-1 rounded-md text-[11px] font-semibold transition bg-amber-300/20 text-amber-100 border border-amber-300/35'
+            : 'px-2 py-1 rounded-md text-[11px] font-semibold transition text-amber-100/60 hover:text-amber-100';
+        }
+        showToast(lang === 'en' ? 'Atlas AI artık İngilizce konuşuyor.' : 'Atlas AI artık Türkçe konuşuyor.');
+      }
+      document.getElementById('btn-ai-lang-en').addEventListener('click', () => setAiLang('en'));
+      document.getElementById('btn-ai-lang-tr').addEventListener('click', () => setAiLang('tr'));
+      document.getElementById('ai-speed-select').addEventListener('change', (e) => {
+        state.aiRate = parseFloat(e.target.value) || 0.80;
+        showToast(`Yapay zekâ konuşma hızı ${state.aiRate}x olarak ayarlandı.`);
       });
 
       // AI Partner controls
